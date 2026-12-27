@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FM Radio</string>
+    <string name="scan">Scan</string>
+    <string name="working">Working…</string>
+    <string name="need_headset">Plug in headphones (antenna)</string>
+    <string name="tuner_error">Tuner failed to start</string>
+    <string name="stations">Stations</string>
+</resources>

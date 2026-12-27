@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="40dp"
+        android:background="#222222" android:gravity="center_vertical">
+        <ImageView android:src="@drawable/ic_fm" android:contentDescription="@string/app_name"
+            android:layout_width="28dp" android:layout_height="28dp"
+            android:layout_marginLeft="8dp" />
+        <TextView android:text="@string/app_name"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:paddingLeft="10dp"
+            android:textColor="#ffffff" android:textSize="18sp" />
+        <com.mediatek.FMRadio.IconView android:id="@+id/menu" android:tag="menu"
+        android:layout_width="44dp" android:layout_height="match_parent"
+        android:padding="7dp"
+        android:clickable="true" />
+    </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="2dp"
+        android:background="#33b5e5" />
+
+    <RelativeLayout
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
+        <com.mediatek.FMRadio.IconView android:id="@+id/power" android:tag="power"
+        android:layout_width="48dp" android:layout_height="48dp"
+        android:padding="7dp"
+        android:clickable="true"
+        android:layout_alignParentLeft="true" />
+        <View android:id="@+id/light" android:background="@drawable/light"
+            android:layout_width="18dp" android:layout_height="18dp"
+            android:layout_below="@id/power" android:layout_marginLeft="15dp" />
+        <com.mediatek.FMRadio.IconView android:id="@+id/headphones" android:tag="headphones"
+        android:layout_width="48dp" android:layout_height="48dp"
+        android:padding="7dp"
+        android:layout_alignParentRight="true" />
+        <com.mediatek.FMRadio.IconView android:id="@+id/speaker" android:tag="speaker"
+        android:layout_width="48dp" android:layout_height="48dp"
+        android:padding="7dp"
+        android:clickable="true"
+        android:layout_toLeftOf="@id/headphones" />
+        <TextView android:id="@+id/stereo"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_below="@id/headphones" android:layout_alignParentRight="true"
+            android:paddingRight="8dp" android:textColor="#aaaaaa" android:textSize="12sp" />
+        <TextView android:id="@+id/tuned"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_centerHorizontal="true" android:paddingTop="10dp"
+            android:textColor="#ffffff" android:textSize="14sp" android:textStyle="bold" />
+        <TextView android:id="@+id/name"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_above="@+id/tuner" android:gravity="center"
+            android:singleLine="true" android:textColor="#dddddd" android:textSize="13sp" />
+        <LinearLayout android:id="@+id/tuner"
+            android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_alignParentBottom="true" android:layout_marginBottom="6dp"
+            android:gravity="center_vertical">
+            <com.mediatek.FMRadio.IconView android:id="@+id/previous" android:tag="left"
+        android:layout_width="54dp" android:layout_height="match_parent"
+        android:padding="7dp"
+        android:clickable="true" />
+            <TextView android:id="@+id/frequency"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:gravity="center" android:singleLine="true"
+                android:textColor="#ffffff" android:textSize="32sp" />
+            <com.mediatek.FMRadio.IconView android:id="@+id/next" android:tag="right"
+        android:layout_width="54dp" android:layout_height="match_parent"
+        android:padding="7dp"
+        android:clickable="true" />
+        </LinearLayout>
+    </RelativeLayout>
+
+    <com.mediatek.FMRadio.DialView android:id="@+id/dial"
+        android:layout_width="match_parent" android:layout_height="96dp" />
+    <HorizontalScrollView
+        android:layout_width="match_parent" android:layout_height="44dp"
+        android:scrollbars="none">
+        <LinearLayout android:id="@+id/presets"
+            android:layout_width="wrap_content" android:layout_height="match_parent" />
+    </HorizontalScrollView>
+</LinearLayout>

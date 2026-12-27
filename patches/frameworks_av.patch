@@ -1,0 +1,412 @@
+diff --git a/media/libstagefright/Android.mk b/media/libstagefright/Android.mk
+index af5523599..b30f68f6e 100644
+--- a/media/libstagefright/Android.mk
++++ b/media/libstagefright/Android.mk
+@@ -241,6 +241,13 @@ ifdef DOLBY_UDC_MULTICHANNEL
+   LOCAL_CFLAGS += -DDOLBY_UDC_MULTICHANNEL
+ endif #DOLBY_UDC_MULTICHANNEL
+ 
++# MTK camera HALs record in yuv420i-yyuvyy-3plane (I420).
++# MTK_OMX_FORMATS (OMXCodec: decoder NV12 block buffers -> HAL_PIXEL_FORMAT_NV12_BLK)
++# is DISABLED: video playback on screen then panics the kernel. Investigate first.
++ifeq ($(TARGET_MTK_CAMERA_PARAMETERS),true)
++    LOCAL_CFLAGS += -DMTK_CAMERA_COLOR_FORMATS
++endif
++
+ LOCAL_MODULE:= libstagefright
+ 
+ LOCAL_MODULE_TAGS := optional
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index 38763c567..5b5f429f6 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -101,8 +101,13 @@ void CameraSourceListener::postDataTimestamp(
+     }
+ }
+ 
++#if defined(MTK_CAMERA_COLOR_FORMATS) && !defined(MTK_HARDWARE)
++// Same value as the MTK_HARDWARE-only enum in OMX_IVCommon.h.
++#define OMX_MTK_COLOR_FormatYV12 0x7F000200
++#endif
++
+ static int32_t getColorFormat(const char* colorFormat) {
+-#ifdef MTK_HARDWARE
++#if defined(MTK_HARDWARE) || defined(MTK_CAMERA_COLOR_FORMATS)
+     ALOGD("getColorFormat(%s)", colorFormat);
+ 
+     if (!strcmp(colorFormat, CameraParameters::PIXEL_FORMAT_YUV420P)) {
+diff --git a/media/libstagefright/MPEG4Writer.cpp b/media/libstagefright/MPEG4Writer.cpp
+index 1546a7e51..bec158c86 100644
+--- a/media/libstagefright/MPEG4Writer.cpp
++++ b/media/libstagefright/MPEG4Writer.cpp
+@@ -1983,8 +1983,18 @@ status_t MPEG4Writer::Track::parseAVCCodecSpecificData(
+             }
+             nextStartCode = parseParamSet(tmp + 4, bytesLeft - 4, type, &paramSetLen);
+         } else {
++#ifdef MTK_CAMERA_COLOR_FORMATS
++            // MTK encoders put other NAL units (e.g. SEI) in the codec config buffer:
++            // skip them, only SPS/PPS go into the avcC box
++            ALOGW("Skipping NAL unit type %d in AVC codec specific data", type);
++            nextStartCode = findNextStartCode(tmp + 4, bytesLeft - 4);
++            bytesLeft -= nextStartCode - tmp;
++            tmp = nextStartCode;
++            continue;
++#else
+             ALOGE("Only SPS and PPS Nal units are expected");
+             return ERROR_MALFORMED;
++#endif
+         }
+ 
+         if (nextStartCode == NULL) {
+diff --git a/media/libstagefright/OMXCodec.cpp b/media/libstagefright/OMXCodec.cpp
+index 551807ef1..ec801e485 100644
+--- a/media/libstagefright/OMXCodec.cpp
++++ b/media/libstagefright/OMXCodec.cpp
+@@ -84,6 +84,15 @@
+ #include <bufferallocator/OMXCodecBufferAllocator.h>
+ #endif
+ 
++#if defined(MTK_OMX_FORMATS) && !defined(MTK_HARDWARE)
++// MTK decoder output formats (MTK_HARDWARE-only enums in OMX_IVCommon.h).
++#define OMX_COLOR_FormatVendorMTKYUV ((OMX_COLOR_FORMATTYPE)0x7F000001)
++#define OMX_MTK_COLOR_FormatYV12     ((OMX_COLOR_FORMATTYPE)0x7F000200)
++// MTK gralloc formats (MTK_HARDWARE-only in system/graphics.h).
++#define HAL_PIXEL_FORMAT_I420     0x100
++#define HAL_PIXEL_FORMAT_NV12_BLK 0x101
++#endif
++
+ namespace android {
+ 
+ #ifdef USE_SAMSUNG_COLORFORMAT
+@@ -1184,7 +1193,7 @@ static size_t getFrameSize(
+         case OMX_SEC_COLOR_FormatNV12TPhysicalAddress:
+         case OMX_SEC_COLOR_FormatNV12LPhysicalAddress:
+ #endif
+-#ifdef MTK_HARDWARE
++#if defined(MTK_HARDWARE) || defined(MTK_OMX_FORMATS)
+         /*
+          * FIXME: We use this FrameSize for temp solution
+          * in order to check functionality,
+@@ -1512,6 +1521,16 @@ status_t OMXCodec::getVideoProfileLevel(
+         }
+     }
+ 
++#ifdef MTK_CAMERA_COLOR_FORMATS
++    // MTK encoders do not implement OMX_IndexParamVideoProfileLevelQuerySupported:
++    // with nothing reported, let the component validate the target in setParameter
++    if (param.nProfileIndex == 0) {
++        CODEC_LOGI("No profile/level list from encoder, using %d/%d", profile, level);
++        profileLevel.mProfile = profile;
++        profileLevel.mLevel = level;
++        return OK;
++    }
++#endif
+     CODEC_LOGE("Target profile (%d) and level (%d) is not supported",
+             profile, level);
+     return BAD_VALUE;
+@@ -2399,7 +2418,7 @@ status_t OMXCodec::allocateOutputBuffersFromNativeWindow() {
+     }
+ 
+ #ifndef USE_SAMSUNG_COLORFORMAT
+-#ifdef MTK_HARDWARE
++#if defined(MTK_HARDWARE) || defined(MTK_OMX_FORMATS)
+     uint32_t eHalColorFormat;
+     switch (def.format.video.eColorFormat) {
+         case OMX_COLOR_Format32bitARGB8888:
+@@ -2503,7 +2522,7 @@ status_t OMXCodec::allocateOutputBuffersFromNativeWindow() {
+ 
+     ALOGV("native_window_set_usage usage=0x%lx", usage);
+ 
+-#ifdef MTK_HARDWARE
++#if defined(MTK_HARDWARE) || defined(MTK_OMX_FORMATS)
+     usage |= (GRALLOC_USAGE_SW_WRITE_OFTEN | GRALLOC_USAGE_SW_READ_OFTEN);
+ #endif
+ 
+@@ -2524,7 +2543,7 @@ status_t OMXCodec::allocateOutputBuffersFromNativeWindow() {
+         return err;
+     }
+ 
+-#if defined(QCOM_HARDWARE) || defined(MTK_HARDWARE)
++#if defined(QCOM_HARDWARE) || defined(MTK_HARDWARE) || defined(MTK_OMX_FORMATS)
+     // Add extra buffer to display queue to get around dequeue+wait
+     // blocking too long in case BufferQueue is in sync-mode and advertises
+     // only 1 buffer. Also, restrict to 2 extra buffers for > 1080p
+@@ -3995,7 +4014,7 @@ bool OMXCodec::drainInputBuffer(BufferInfo *info) {
+         }
+ 
+         int64_t lastBufferTimeUs;
+-#ifdef MTK_HARDWARE
++#if defined(MTK_HARDWARE) || defined(MTK_OMX_FORMATS)
+         // MTK decoders sporadically don't set the time in some buffers
+         if (!(srcBuffer->meta_data()->findInt64(kKeyTime, &lastBufferTimeUs))) {
+             lastBufferTimeUs = 0;
+diff --git a/media/libstagefright/omx/Android.mk b/media/libstagefright/omx/Android.mk
+index 8ab18c21f..46ed2212b 100644
+--- a/media/libstagefright/omx/Android.mk
++++ b/media/libstagefright/omx/Android.mk
+@@ -46,6 +46,11 @@ ifeq ($(BOARD_SKIP_CVE_2017_13154),true)
+ LOCAL_CFLAGS     += -DSKIP_CVE_2017_13154
+ endif
+ 
++# MTK OMX components write past AOSP param structs in getParameter
++ifeq ($(TARGET_MTK_CAMERA_PARAMETERS),true)
++LOCAL_CFLAGS     += -DMTK_OMX_PARAM_BOUNCE
++endif
++
+ LOCAL_MODULE:= libstagefright_omx
+ 
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/media/libstagefright/omx/OMXNodeInstance.cpp b/media/libstagefright/omx/OMXNodeInstance.cpp
+index bcc1462fd..e9446c0ee 100644
+--- a/media/libstagefright/omx/OMXNodeInstance.cpp
++++ b/media/libstagefright/omx/OMXNodeInstance.cpp
+@@ -364,6 +364,31 @@ status_t OMXNodeInstance::getParameter(
+         return BAD_INDEX;
+     }
+ 
++#ifdef MTK_OMX_PARAM_BOUNCE
++    // MTK components may write past the AOSP struct size: give them slack in a bounce
++    // buffer so the caller's stack/heap is not corrupted.
++    static const size_t kSlack = 4096;
++    uint8_t *bounce = (uint8_t *)malloc(size + kSlack);
++    if (bounce != NULL) {
++        memcpy(bounce, params, size);
++        memset(bounce + size, 0xA5, kSlack);
++        OMX_ERRORTYPE err = OMX_GetParameter(mHandle, index, bounce);
++        size_t over = kSlack;
++        while (over > 0 && bounce[size + over - 1] == 0xA5) over--;
++        if (over > 0 && index == OMX_IndexParamVideoProfileLevelQuerySupported) {
++            // MTK encoders answer this by copying 48 bytes from an uninitialized table
++            // (garbage): report "no list" so OMXCodec uses the requested profile/level.
++            free(bounce);
++            return StatusFromOMXError(OMX_ErrorNoMore);
++        }
++        if (over > 0) {
++            ALOGW("getParameter(0x%x) wrote %zu bytes past size %zu", index, over, size);
++        }
++        memcpy(params, bounce, size);
++        free(bounce);
++        return StatusFromOMXError(err);
++    }
++#endif
+     OMX_ERRORTYPE err = OMX_GetParameter(mHandle, index, params);
+ 
+     return StatusFromOMXError(err);
+diff --git a/services/audioflinger/Android.mk b/services/audioflinger/Android.mk
+index 85938413e..29b974289 100644
+--- a/services/audioflinger/Android.mk
++++ b/services/audioflinger/Android.mk
+@@ -88,6 +88,12 @@ ifeq ($(BOARD_HAS_MTK_HARDWARE),true)
+     LOCAL_SHARED_LIBRARIES += libblisrc
+ endif
+ 
++# The MTK audio HAL only opens inputs at 48 kHz stereo; reopen at the HAL rate
++# and let RecordThread resample/downmix (8 kHz/16 kHz mono recordings).
++ifeq ($(TARGET_MTK_AUDIO_INPUT_ANY_RATE),true)
++    LOCAL_CFLAGS += -DMTK_AUDIO_INPUT_ANY_RATE
++endif
++
+ LOCAL_MODULE:= libaudioflinger
+ 
+ LOCAL_SRC_FILES += FastMixer.cpp FastMixerState.cpp AudioWatchdog.cpp
+diff --git a/services/audioflinger/AudioFlinger.cpp b/services/audioflinger/AudioFlinger.cpp
+index c06bf1e05..e4eb2109c 100644
+--- a/services/audioflinger/AudioFlinger.cpp
++++ b/services/audioflinger/AudioFlinger.cpp
+@@ -2216,7 +2216,7 @@ audio_io_handle_t AudioFlinger::openInput(audio_module_handle_t module,
+     // resample the input and do mono to stereo or stereo to mono conversions on 16 bit PCM inputs.
+     if (status == BAD_VALUE &&
+         reqFormat == config.format && config.format == AUDIO_FORMAT_PCM_16_BIT &&
+-#ifndef MTK_HARDWARE
++#if !defined(MTK_HARDWARE) && !defined(MTK_AUDIO_INPUT_ANY_RATE)
+         (config.sample_rate <= 2 * reqSamplingRate) &&
+ #endif
+         (getInputChannelCount(config.channel_mask) <= FCC_2) && (getInputChannelCount(reqChannels) <= FCC_2)) {
+diff --git a/services/audioflinger/Threads.cpp b/services/audioflinger/Threads.cpp
+index a055dc58f..f7491cff3 100644
+--- a/services/audioflinger/Threads.cpp
++++ b/services/audioflinger/Threads.cpp
+@@ -5047,6 +5047,14 @@ bool AudioFlinger::RecordThread::threadLoop()
+                 } else {
+                     // resampling
+ 
++                    // mRsmpOutBuffer holds mFrameCount frames: do not produce more than that
++                    // per pass (the client buffer can be larger when downsampling a lot),
++                    // and only hand the client the frames actually written.
++                    if (framesOut > mFrameCount) {
++                        framesOut = mFrameCount;
++                        buffer.frameCount = framesOut;
++                    }
++
+                     // resampler accumulates, but we only have one source track
+                     memset(mRsmpOutBuffer, 0, framesOut * FCC_2 * sizeof(int32_t));
+                     // alter output frame count as if we were expecting stereo samples
+@@ -5532,6 +5540,33 @@ status_t AudioFlinger::RecordThread::getNextBuffer(AudioBufferProvider::Buffer*
+         }
+         mRsmpInIndex = 0;
+         framesReady = mFrameCount;
++#ifdef MTK_AUDIO_INPUT_ANY_RATE
++        if (mDecim > 1) {
++            // average groups of mDecim stereo frames, then move the result to the end of
++            // mRsmpInBuffer so framesReady = mFrameCount - mRsmpInIndex stays valid
++            size_t framesIn = mBytesRead / mFrameSize;
++            size_t n = 0;
++            for (size_t i = 0; i < framesIn; i++) {
++                mDecimAcc[0] += mRsmpInBuffer[2 * i];
++                mDecimAcc[1] += mRsmpInBuffer[2 * i + 1];
++                if (++mDecimCnt == mDecim) {
++                    mRsmpInBuffer[2 * n] = mDecimAcc[0] / (int32_t)mDecim;
++                    mRsmpInBuffer[2 * n + 1] = mDecimAcc[1] / (int32_t)mDecim;
++                    n++;
++                    mDecimAcc[0] = mDecimAcc[1] = 0;
++                    mDecimCnt = 0;
++                }
++            }
++            mRsmpInIndex = mFrameCount - n;
++            memmove(mRsmpInBuffer + 2 * mRsmpInIndex, mRsmpInBuffer, n * 2 * sizeof(int16_t));
++            framesReady = n;
++            if (n == 0) {
++                buffer->raw = NULL;
++                buffer->frameCount = 0;
++                return NOT_ENOUGH_DATA;
++            }
++        }
++#endif
+     }
+ 
+     if (framesReq > framesReady) {
+@@ -5715,6 +5750,11 @@ void AudioFlinger::RecordThread::readInputParameters()
+     delete mResampler;
+     mResampler = NULL;
+ 
++#ifdef MTK_AUDIO_INPUT_ANY_RATE
++    mDecim = 1;
++    mDecimCnt = 0;
++    mDecimAcc[0] = mDecimAcc[1] = 0;
++#endif
+     mSampleRate = mInput->stream->common.get_sample_rate(&mInput->stream->common);
+     mChannelMask = mInput->stream->common.get_channels(&mInput->stream->common);
+     mChannelCount = (uint16_t)getInputChannelCount(mChannelMask);
+@@ -5753,7 +5793,16 @@ void AudioFlinger::RecordThread::readInputParameters()
+ #else
+         mResampler = AudioResampler::create(16, channelCount, mReqSampleRate);
+ #endif
++#ifdef MTK_AUDIO_INPUT_ANY_RATE
++        // AudioResampler handles at most 2:1 (30 bit phase increment); the MTK HAL only
++        // captures at 48 kHz stereo, so first decimate by an integer factor in getNextBuffer()
++        if (mChannelCount == 2 && mSampleRate > 2 * mReqSampleRate) {
++            mDecim = (mSampleRate + 2 * mReqSampleRate - 1) / (2 * mReqSampleRate);
++        }
++        mResampler->setSampleRate(mSampleRate / mDecim);
++#else
+         mResampler->setSampleRate(mSampleRate);
++#endif
+         mResampler->setVolume(AudioMixer::UNITY_GAIN, AudioMixer::UNITY_GAIN);
+         mRsmpOutBuffer = new int32_t[mFrameCount * FCC_2];
+ 
+diff --git a/services/audioflinger/Threads.h b/services/audioflinger/Threads.h
+index 080b0f307..6fe317c14 100644
+--- a/services/audioflinger/Threads.h
++++ b/services/audioflinger/Threads.h
+@@ -999,6 +999,12 @@ private:
+             int16_t                             *mRsmpInBuffer; // [mFrameCount * mChannelCount]
+             size_t                              mRsmpInIndex;
+             size_t                              mBufferSize;    // stream buffer size for read()
++#ifdef MTK_AUDIO_INPUT_ANY_RATE
++            // integer pre-decimation of the HAL input before mResampler
++            uint32_t                            mDecim;
++            uint32_t                            mDecimCnt;
++            int32_t                             mDecimAcc[2];
++#endif
+             const uint32_t                      mReqChannelCount;
+             const uint32_t                      mReqSampleRate;
+             ssize_t                             mBytesRead;
+diff --git a/services/camera/libcameraservice/Android.mk b/services/camera/libcameraservice/Android.mk
+index 112b14e53..d0524b20a 100644
+--- a/services/camera/libcameraservice/Android.mk
++++ b/services/camera/libcameraservice/Android.mk
+@@ -58,6 +58,10 @@ LOCAL_C_INCLUDES += \
+ 
+ LOCAL_CFLAGS += -Wall -Wextra
+ 
++ifeq ($(TARGET_MTK_CAMERA_PARAMETERS),true)
++    LOCAL_CFLAGS += -DMTK_HARDWARE
++endif
++
+ ifeq ($(BOARD_USES_QCOM_HARDWARE),true)
+     LOCAL_CFLAGS += -DCAMERA_MSG_MGMT
+ endif
+diff --git a/services/camera/libcameraservice/api1/CameraClient.cpp b/services/camera/libcameraservice/api1/CameraClient.cpp
+index bf765ef5a..eb34bf021 100644
+--- a/services/camera/libcameraservice/api1/CameraClient.cpp
++++ b/services/camera/libcameraservice/api1/CameraClient.cpp
+@@ -738,9 +738,6 @@ void CameraClient::disableMsgType(int32_t msgType) {
+ 
+ #define CHECK_MESSAGE_INTERVAL 10 // 10ms
+ bool CameraClient::lockIfMessageWanted(int32_t msgType) {
+-#ifdef MTK_HARDWARE
+-    return true;
+-#endif
+     int sleepCount = 0;
+     while (mMsgEnabled & msgType) {
+ #ifdef CAMERA_MSG_MGMT
+@@ -845,33 +842,24 @@ void CameraClient::dataCallback(int32_t msgType,
+             static_cast<CameraClient*>(getClientFromCookie(user));
+     if (client == NULL) return;
+ 
+-    if (!client->lockIfMessageWanted(msgType)) return;
+-    if (dataPtr == 0 && metadata == NULL) {
+-        ALOGE("Null data returned in data callback");
+-        client->handleGenericNotify(CAMERA_MSG_ERROR, UNKNOWN_ERROR, 0);
+-        return;
+-    }
+-
+ #ifdef MTK_HARDWARE
+-    if (msgType == 0x80000000) { //MTK_CAMERA_MSG_EXT_DATA
++    // Unwrap MTK's JPEG before lockIfMessageWanted so it is checked (and the
++    // client lock taken) against the standard message type.
++    if (msgType == 0x80000000 && dataPtr.get()) { //MTK_CAMERA_MSG_EXT_DATA
+         struct DataHeader {
+             uint32_t        extMsgType;
+-        } dataHeader;
+-        sp<IMemoryHeap> heap = 0;
+-        ssize_t         offset = 0;
+-        size_t          size = 0;
+-
+-        if (dataPtr.get()) {
+-
+-            heap = dataPtr->getMemory(&offset, &size);
+-            if  ( NULL != heap.get() && NULL != heap->base() )
+-                ::memcpy(&dataHeader, ((uint8_t*)heap->base()) + offset, sizeof(DataHeader));
+-
++        } dataHeader = { 0 };
++        ssize_t offset = 0;
++        size_t size = 0;
++        sp<IMemoryHeap> heap = dataPtr->getMemory(&offset, &size);
++        if (heap.get() != NULL && heap->base() != NULL &&
++                size > sizeof(DataHeader) + sizeof(uint_t)) {
++            ::memcpy(&dataHeader, ((uint8_t*)heap->base()) + offset, sizeof(DataHeader));
+             if (dataHeader.extMsgType == 0x10) { //MTK_CAMERA_MSG_EXT_DATA_COMPRESSED_IMAGE
+-                msgType = CAMERA_MSG_COMPRESSED_IMAGE;
+                 sp<MemoryBase> image = new MemoryBase(heap,
+                         (offset + sizeof(DataHeader) + sizeof(uint_t) * 1),
+                         (size - sizeof(DataHeader) - sizeof(uint_t) * 1));
++                if (!client->lockIfMessageWanted(CAMERA_MSG_COMPRESSED_IMAGE)) return;
+                 client->handleCompressedPicture(image);
+                 return;
+             }
+@@ -880,6 +868,14 @@ void CameraClient::dataCallback(int32_t msgType,
+     }
+ #endif
+ 
++    if (!client->lockIfMessageWanted(msgType)) return;
++    if (dataPtr == 0 && metadata == NULL) {
++        ALOGE("Null data returned in data callback");
++        client->handleGenericNotify(CAMERA_MSG_ERROR, UNKNOWN_ERROR, 0);
++        return;
++    }
++
++
+     switch (msgType & ~CAMERA_MSG_PREVIEW_METADATA) {
+         case CAMERA_MSG_PREVIEW_FRAME:
+             client->handlePreviewData(msgType, dataPtr, metadata);

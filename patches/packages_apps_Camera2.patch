@@ -1,0 +1,558 @@
+diff --git a/res/layout/photo_module.xml b/res/layout/photo_module.xml
+index c66140635..8777244b4 100644
+--- a/res/layout/photo_module.xml
++++ b/res/layout/photo_module.xml
+@@ -31,7 +31,7 @@
+         android:layout_width="match_parent"
+         android:layout_height="match_parent"
+         android:layout_gravity="center_vertical|center_horizontal">
+-        <TextureView
++        <SurfaceView
+             android:id="@+id/preview_content"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent" />
+diff --git a/res/layout/video_module.xml b/res/layout/video_module.xml
+index af839e774..f132fc168 100644
+--- a/res/layout/video_module.xml
++++ b/res/layout/video_module.xml
+@@ -22,7 +22,7 @@
+     <FrameLayout
+         android:layout_width="match_parent"
+         android:layout_height="match_parent">
+-        <TextureView
++        <SurfaceView
+             android:id="@+id/preview_content"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent" />
+diff --git a/src/com/android/camera/PhotoModule.java b/src/com/android/camera/PhotoModule.java
+index ababaf291..1a17c7840 100644
+--- a/src/com/android/camera/PhotoModule.java
++++ b/src/com/android/camera/PhotoModule.java
+@@ -29,7 +29,6 @@ import android.graphics.Bitmap;
+ import android.graphics.BitmapFactory;
+ import android.graphics.Matrix;
+ import android.graphics.Rect;
+-import android.graphics.SurfaceTexture;
+ import android.hardware.Camera.CameraInfo;
+ import android.hardware.Camera.Parameters;
+ import android.hardware.Camera.Size;
+@@ -51,6 +50,7 @@ import android.provider.MediaStore;
+ import android.util.Log;
+ import android.view.KeyEvent;
+ import android.view.OrientationEventListener;
++import android.view.SurfaceHolder;
+ import android.view.View;
+ import android.view.WindowManager;
+ import android.widget.Toast;
+@@ -609,12 +609,12 @@ public class PhotoModule
+         if (mCameraState == PREVIEW_STOPPED) {
+             startPreview();
+         } else {
+-            SurfaceTexture st = mUI.getSurfaceTexture();
+-            if (st == null) {
+-                Log.w(TAG, "startPreview: surfaceTexture is not ready.");
++            SurfaceHolder sh = mUI.getSurfaceHolder();
++            if (sh == null) {
++                Log.w(TAG, "startPreview: preview surface is not ready.");
+                 return;
+             }
+-            mCameraDevice.setPreviewTexture(st);
++            mCameraDevice.setPreviewDisplay(sh);
+         }
+     }
+ 
+@@ -625,7 +625,7 @@ public class PhotoModule
+         }
+         Log.v(TAG, "onPreviewUIDestroyed");
+         stopPreview();
+-        mCameraDevice.setPreviewTexture(null);
++        mCameraDevice.setPreviewDisplay(null);
+     }
+ 
+     private void setLocationPreference(String value) {
+@@ -2265,8 +2265,21 @@ public class PhotoModule
+ 
+         Log.v(TAG, "startPreview");
+ 
+-        SurfaceTexture st = mUI.getSurfaceTexture();
+-        mCameraDevice.setPreviewTexture(st);
++        SurfaceHolder sh = mUI.getSurfaceHolder();
++        if (sh == null) {
++            // The preview surface isn't ready yet (camera open can finish before
++            // the view is laid out/attached on slower boards). Bail out without
++            // binding anything: some vendor camera HALs latch the preview window
++            // only at startPreview() time and never re-latch it on a live preview,
++            // so calling setPreviewDisplay(null) here would leave the HAL stuck
++            // rendering to a null window even after a valid surface shows up
++            // later. mCameraState is left untouched (still PREVIEW_STOPPED/INIT),
++            // so onPreviewUIReady() retries this call once surfaceCreated() fires
++            // with the real surface.
++            Log.w(TAG, "startPreview: preview surface is not ready.");
++            return;
++        }
++        mCameraDevice.setPreviewDisplay(sh);
+ 
+         if (!mCameraPreviewParamsReady) {
+             Log.w(TAG, "startPreview: parameters for preview is not ready.");
+diff --git a/src/com/android/camera/PhotoUI.java b/src/com/android/camera/PhotoUI.java
+index 2b0f355f9..ea931e8fa 100644
+--- a/src/com/android/camera/PhotoUI.java
++++ b/src/com/android/camera/PhotoUI.java
+@@ -26,14 +26,14 @@ import android.graphics.Canvas;
+ import android.graphics.Color;
+ import android.graphics.Matrix;
+ import android.graphics.RectF;
+-import android.graphics.SurfaceTexture;
+ import android.graphics.drawable.ColorDrawable;
+ import android.hardware.Camera;
+ import android.hardware.Camera.Face;
+ import android.os.AsyncTask;
+ import android.util.Log;
+ import android.view.Gravity;
+-import android.view.TextureView;
++import android.view.SurfaceHolder;
++import android.view.SurfaceView;
+ import android.view.View;
+ import android.view.View.OnClickListener;
+ import android.view.View.OnLayoutChangeListener;
+@@ -68,7 +68,7 @@ import java.util.List;
+ 
+ public class PhotoUI implements PieListener,
+     PreviewGestures.SingleTapListener,
+-    FocusUI, TextureView.SurfaceTextureListener,
++    FocusUI, SurfaceHolder.Callback,
+     LocationManager.Listener, CameraRootView.MyDisplayListener,
+     CameraManager.CameraFaceDetectionCallback {
+ 
+@@ -81,7 +81,7 @@ public class PhotoUI implements PieListener,
+     private PreviewGestures mGestures;
+ 
+     private View mRootView;
+-    private SurfaceTexture mSurfaceTexture;
++    private SurfaceHolder mSurfaceHolder;
+ 
+     private PopupWindow mPopup;
+     private ShutterButton mShutterButton;
+@@ -126,8 +126,7 @@ public class PhotoUI implements PieListener,
+     private View mFlashOverlay;
+ 
+     private SurfaceTextureSizeChangedListener mSurfaceTextureSizeListener;
+-    private TextureView mTextureView;
+-    private Matrix mMatrix = null;
++    private SurfaceView mSurfaceView;
+     private float mAspectRatio = 4f / 3f;
+     private boolean mAspectRatioResize;
+ 
+@@ -252,9 +251,9 @@ public class PhotoUI implements PieListener,
+         mFlashOverlay = mRootView.findViewById(R.id.flash_overlay);
+         mPreviewCover = mRootView.findViewById(R.id.preview_cover);
+         // display the view
+-        mTextureView = (TextureView) mRootView.findViewById(R.id.preview_content);
+-        mTextureView.setSurfaceTextureListener(this);
+-        mTextureView.addOnLayoutChangeListener(mLayoutListener);
++        mSurfaceView = (SurfaceView) mRootView.findViewById(R.id.preview_content);
++        mSurfaceView.getHolder().addCallback(this);
++        mSurfaceView.addOnLayoutChangeListener(mLayoutListener);
+         initIndicators();
+ 
+         mShutterButton = (ShutterButton) mRootView.findViewById(R.id.shutter_button);
+@@ -300,7 +299,7 @@ public class PhotoUI implements PieListener,
+             Log.d(TAG,"setAspectRatio() ratio["+ratio+"] mAspectRatio["+mAspectRatio+"]");
+             mAspectRatio = ratio;
+             mAspectRatioResize = true;
+-            mTextureView.requestLayout();
++            mSurfaceView.requestLayout();
+         }
+     }
+ 
+@@ -309,8 +308,6 @@ public class PhotoUI implements PieListener,
+     }
+ 
+     private void setTransformMatrix(int width, int height) {
+-        mMatrix = mTextureView.getTransform(mMatrix);
+-        float scaleX = 1f, scaleY = 1f;
+         float scaledTextureWidth, scaledTextureHeight;
+         if (mOrientationResize){
+             scaledTextureWidth = height * mAspectRatio;
+@@ -339,14 +336,22 @@ public class PhotoUI implements PieListener,
+                         (int) mSurfaceTextureUncroppedWidth, (int) mSurfaceTextureUncroppedHeight);
+             }
+         }
+-        scaleX = scaledTextureWidth / width;
+-        scaleY = scaledTextureHeight / height;
+-        mMatrix.setScale(scaleX, scaleY, (float) width / 2, (float) height / 2);
+-        mTextureView.setTransform(mMatrix);
+-
+-        // Calculate the new preview rectangle.
+-        RectF previewRect = new RectF(0, 0, width, height);
+-        mMatrix.mapRect(previewRect);
++        // SurfaceView has no TextureView-style canvas transform, so the same centered
++        // crop/zoom effect is done by resizing and centering the view itself; the
++        // wrapping FrameLayout (see photo_module.xml) clips the overflow, same as it
++        // did for the scaled TextureView before.
++        LayoutParams lp = (LayoutParams) mSurfaceView.getLayoutParams();
++        lp.width = (int) scaledTextureWidth;
++        lp.height = (int) scaledTextureHeight;
++        lp.gravity = Gravity.CENTER;
++        mSurfaceView.setLayoutParams(lp);
++
++        // Calculate the new preview rectangle: the centered rect of the scaled size,
++        // the same result the old scale-around-center matrix produced when mapped
++        // over the view's full (0,0,width,height) bounds.
++        float left = (width - scaledTextureWidth) / 2f;
++        float top = (height - scaledTextureHeight) / 2f;
++        RectF previewRect = new RectF(left, top, left + scaledTextureWidth, top + scaledTextureHeight);
+         mController.onPreviewRectChanged(CameraUtil.rectFToRect(previewRect));
+     }
+ 
+@@ -355,39 +360,33 @@ public class PhotoUI implements PieListener,
+     }
+ 
+     @Override
+-    public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
++    public void surfaceCreated(SurfaceHolder holder) {
+         synchronized (mSurfaceTextureLock) {
+-            Log.v(TAG, "SurfaceTexture ready.");
+-            mSurfaceTexture = surface;
++            Log.v(TAG, "Preview surface created.");
++            mSurfaceHolder = holder;
+             mController.onPreviewUIReady();
+             // Workaround for b/11168275, see b/10981460 for more details
+             if (mPreviewWidth != 0 && mPreviewHeight != 0) {
+-                // Re-apply transform matrix for new surface texture
++                // Re-apply transform matrix for new surface
+                 setTransformMatrix(mPreviewWidth, mPreviewHeight);
+             }
+         }
+     }
+ 
+     @Override
+-    public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+-        // Ignored, Camera does all the work for us
++    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
++        // Make sure preview cover is hidden once the surface has valid geometry.
++        if (mPreviewCover.getVisibility() != View.GONE) {
++            mPreviewCover.setVisibility(View.GONE);
++        }
+     }
+ 
+     @Override
+-    public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
++    public void surfaceDestroyed(SurfaceHolder holder) {
+         synchronized (mSurfaceTextureLock) {
+-            mSurfaceTexture = null;
++            mSurfaceHolder = null;
+             mController.onPreviewUIDestroyed();
+-            Log.w(TAG, "SurfaceTexture destroyed");
+-            return true;
+-        }
+-    }
+-
+-    @Override
+-    public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+-        // Make sure preview cover is hidden if preview data is available.
+-        if (mPreviewCover.getVisibility() != View.GONE) {
+-            mPreviewCover.setVisibility(View.GONE);
++            Log.w(TAG, "Preview surface destroyed");
+         }
+     }
+ 
+@@ -846,8 +845,8 @@ public class PhotoUI implements PieListener,
+         mActivity.setSwipingEnabled(enable);
+     }
+ 
+-    public SurfaceTexture getSurfaceTexture() {
+-        return mSurfaceTexture;
++    public SurfaceHolder getSurfaceHolder() {
++        return mSurfaceHolder;
+     }
+ 
+     // Countdown timer
+diff --git a/src/com/android/camera/VideoModule.java b/src/com/android/camera/VideoModule.java
+index 72e5b32dd..09e73b4d7 100644
+--- a/src/com/android/camera/VideoModule.java
++++ b/src/com/android/camera/VideoModule.java
+@@ -29,7 +29,6 @@ import android.content.IntentFilter;
+ import android.content.SharedPreferences.Editor;
+ import android.content.res.Configuration;
+ import android.graphics.Bitmap;
+-import android.graphics.SurfaceTexture;
+ import android.graphics.ImageFormat;
+ import android.hardware.Camera.CameraInfo;
+ import android.hardware.Camera.Parameters;
+@@ -52,6 +51,7 @@ import android.provider.MediaStore.Video;
+ import android.util.Log;
+ import android.view.KeyEvent;
+ import android.view.OrientationEventListener;
++import android.view.SurfaceHolder;
+ import android.view.View;
+ import android.view.WindowManager;
+ import android.widget.Toast;
+@@ -416,12 +416,6 @@ public class VideoModule implements CameraModule,
+         }
+     }
+ 
+-    private void initializeSurfaceView() {
+-        if (!ApiHelper.HAS_SURFACE_TEXTURE_RECORDING) {  // API level < 16
+-            mUI.initializeSurfaceView();
+-        }
+-    }
+-
+     @Override
+     public void init(CameraActivity activity, View root) {
+         mActivity = activity;
+@@ -457,10 +451,7 @@ public class VideoModule implements CameraModule,
+ 
+         mContentResolver = mActivity.getContentResolver();
+ 
+-        // Surface texture is from camera screen nail and startPreview needs it.
+-        // This must be done before startPreview.
+         mIsVideoCaptureIntent = isVideoCaptureIntent();
+-        initializeSurfaceView();
+ 
+         // Make sure camera device is opened.
+         try {
+@@ -1015,8 +1006,8 @@ public class VideoModule implements CameraModule,
+         Log.v(TAG, "startPreview");
+         mStartPrevPending = true;
+ 
+-        SurfaceTexture surfaceTexture = mUI.getSurfaceTexture();
+-        if (!mPreferenceRead || surfaceTexture == null || mPaused == true ||
++        SurfaceHolder surfaceHolder = mUI.getSurfaceHolder();
++        if (!mPreferenceRead || surfaceHolder == null || mPaused == true ||
+                 mCameraDevice == null) {
+             mStartPrevPending = false;
+             return;
+@@ -1032,7 +1023,7 @@ public class VideoModule implements CameraModule,
+         setCameraParameters();
+ 
+         try {
+-            mCameraDevice.setPreviewTexture(surfaceTexture);
++            mCameraDevice.setPreviewDisplay(surfaceHolder);
+             mCameraDevice.startPreview();
+             mPreviewing = true;
+             onPreviewStarted();
+diff --git a/src/com/android/camera/VideoUI.java b/src/com/android/camera/VideoUI.java
+index 5d5b1c427..db888f176 100644
+--- a/src/com/android/camera/VideoUI.java
++++ b/src/com/android/camera/VideoUI.java
+@@ -19,8 +19,6 @@ package com.android.camera;
+ import android.content.res.Configuration;
+ import android.graphics.Bitmap;
+ import android.graphics.Color;
+-import android.graphics.Matrix;
+-import android.graphics.SurfaceTexture;
+ import android.graphics.drawable.ColorDrawable;
+ import android.hardware.Camera.Parameters;
+ import android.os.Handler;
+@@ -29,8 +27,6 @@ import android.util.Log;
+ import android.view.Gravity;
+ import android.view.SurfaceHolder;
+ import android.view.SurfaceView;
+-import android.view.TextureView;
+-import android.view.TextureView.SurfaceTextureListener;
+ import android.view.View;
+ import android.view.View.OnClickListener;
+ import android.view.View.OnLayoutChangeListener;
+@@ -62,14 +58,13 @@ import java.util.List;
+ public class VideoUI implements PieRenderer.PieListener,
+         PreviewGestures.SingleTapListener,
+         CameraRootView.MyDisplayListener, FocusUI,
+-        SurfaceTextureListener, SurfaceHolder.Callback,
++        SurfaceHolder.Callback,
+         PauseButton.OnPauseButtonListener {
+     private static final String TAG = "CAM_VideoUI";
+     private static final int UPDATE_TRANSFORM_MATRIX = 1;
+     // module fields
+     private CameraActivity mActivity;
+     private View mRootView;
+-    private TextureView mTextureView;
+     // An review image having same size as preview. It is displayed when
+     // recording is stopped in capture intent.
+     private ImageView mReviewImage;
+@@ -93,7 +88,7 @@ public class VideoUI implements PieRenderer.PieListener,
+     private OnScreenIndicators mOnScreenIndicators;
+     private RotateLayout mRecordingTimeRect;
+     private boolean mRecordingStarted = false;
+-    private SurfaceTexture mSurfaceTexture;
++    private SurfaceHolder mSurfaceHolder;
+     private VideoController mController;
+     private int mZoomMax;
+     private List<Integer> mZoomRatios;
+@@ -111,7 +106,6 @@ public class VideoUI implements PieRenderer.PieListener,
+     private float mSurfaceTextureUncroppedHeight;
+     private float mAspectRatio = 4f / 3f;
+     private boolean mAspectRatioResize;
+-    private Matrix mMatrix = null;
+     private final AnimationManager mAnimationManager;
+     private final Handler mHandler = new Handler() {
+         @Override
+@@ -182,9 +176,9 @@ public class VideoUI implements PieRenderer.PieListener,
+         mRootView = parent;
+         mActivity.getLayoutInflater().inflate(R.layout.video_module, (ViewGroup) mRootView, true);
+         mPreviewCover = mRootView.findViewById(R.id.preview_cover);
+-        mTextureView = (TextureView) mRootView.findViewById(R.id.preview_content);
+-        mTextureView.setSurfaceTextureListener(this);
+-        mTextureView.addOnLayoutChangeListener(mLayoutListener);
++        mSurfaceView = (SurfaceView) mRootView.findViewById(R.id.preview_content);
++        mSurfaceView.getHolder().addCallback(this);
++        mSurfaceView.addOnLayoutChangeListener(mLayoutListener);
+         mFlashOverlay = mRootView.findViewById(R.id.flash_overlay);
+         mShutterButton = (ShutterButton) mRootView.findViewById(R.id.shutter_button);
+         mSwitcher = (ModuleSwitcher) mRootView.findViewById(R.id.camera_switcher);
+@@ -204,12 +198,6 @@ public class VideoUI implements PieRenderer.PieListener,
+        mOrientationResize = orientation;
+     }
+ 
+-    public void initializeSurfaceView() {
+-        mSurfaceView = new SurfaceView(mActivity);
+-        ((ViewGroup) mRootView).addView(mSurfaceView, 0);
+-        mSurfaceView.getHolder().addCallback(this);
+-    }
+-
+     private void initializeControlByIntent() {
+         mMenuButton = mRootView.findViewById(R.id.menu);
+         mMenuButton.setOnClickListener(new OnClickListener() {
+@@ -293,9 +281,7 @@ public class VideoUI implements PieRenderer.PieListener,
+     }
+ 
+     private void setTransformMatrix(int width, int height) {
+-        mMatrix = mTextureView.getTransform(mMatrix);
+         int orientation = CameraUtil.getDisplayRotation(mActivity);
+-        float scaleX = 1f, scaleY = 1f;
+         float scaledTextureWidth, scaledTextureHeight;
+         if (mOrientationResize){
+             if (width/mAspectRatio > height){
+@@ -320,18 +306,16 @@ public class VideoUI implements PieRenderer.PieListener,
+             mSurfaceTextureUncroppedWidth = scaledTextureWidth;
+             mSurfaceTextureUncroppedHeight = scaledTextureHeight;
+         }
+-        scaleX = scaledTextureWidth / width;
+-        scaleY = scaledTextureHeight / height;
+-        mMatrix.setScale(scaleX, scaleY, (float) width / 2, (float) height / 2);
+-        mTextureView.setTransform(mMatrix);
+ 
+-        if (mSurfaceView != null && mSurfaceView.getVisibility() == View.VISIBLE) {
+-            LayoutParams lp = (LayoutParams) mSurfaceView.getLayoutParams();
+-            lp.width = (int) mSurfaceTextureUncroppedWidth;
+-            lp.height = (int) mSurfaceTextureUncroppedHeight;
+-            lp.gravity = Gravity.CENTER;
+-            mSurfaceView.requestLayout();
+-        }
++        // SurfaceView has no TextureView-style canvas transform, so the same centered
++        // crop/zoom effect is done by resizing and centering the view itself; the
++        // wrapping FrameLayout (see video_module.xml) clips the overflow, same as it
++        // did for the scaled TextureView before.
++        LayoutParams lp = (LayoutParams) mSurfaceView.getLayoutParams();
++        lp.width = (int) mSurfaceTextureUncroppedWidth;
++        lp.height = (int) mSurfaceTextureUncroppedHeight;
++        lp.gravity = Gravity.CENTER;
++        mSurfaceView.requestLayout();
+     }
+ 
+     /**
+@@ -345,12 +329,10 @@ public class VideoUI implements PieRenderer.PieListener,
+      * Starts a capture animation
+      */
+     public void animateCapture() {
+-        Bitmap bitmap = null;
+-        if (mTextureView != null) {
+-            bitmap = mTextureView.getBitmap((int) mSurfaceTextureUncroppedWidth / 2,
+-                    (int) mSurfaceTextureUncroppedHeight / 2);
+-        }
+-        animateCapture(bitmap);
++        // SurfaceView has no TextureView-style getBitmap() to grab a frozen preview
++        // frame, so there is no bitmap to animate; animateCapture(Bitmap) already
++        // handles a null bitmap by skipping the animation.
++        animateCapture(null);
+     }
+ 
+     /**
+@@ -448,19 +430,17 @@ public class VideoUI implements PieRenderer.PieListener,
+     }
+ 
+     public SurfaceHolder getSurfaceHolder() {
+-        return mSurfaceView.getHolder();
++        return mSurfaceHolder;
+     }
+ 
++    // mSurfaceView is now the sole, permanent preview surface (see the constructor
++    // and the SurfaceHolder.Callback methods below), so there is nothing left to
++    // switch between. These remain as no-ops only because VideoModule's legacy
++    // pre-JellyBean code paths (dead on this API level) still call them.
+     public void hideSurfaceView() {
+-        mSurfaceView.setVisibility(View.GONE);
+-        mTextureView.setVisibility(View.VISIBLE);
+-        setTransformMatrix(mPreviewWidth, mPreviewHeight);
+     }
+ 
+     public void showSurfaceView() {
+-        mSurfaceView.setVisibility(View.VISIBLE);
+-        mTextureView.setVisibility(View.GONE);
+-        setTransformMatrix(mPreviewWidth, mPreviewHeight);
+     }
+ 
+     private void initializeOverlay() {
+@@ -823,52 +803,28 @@ public class VideoUI implements PieRenderer.PieListener,
+     public void resumeFaceDetection() {
+     }
+ 
+-    public SurfaceTexture getSurfaceTexture() {
+-        return mSurfaceTexture;
+-    }
+-
+-    // SurfaceTexture callbacks
++    // SurfaceHolder callbacks
+     @Override
+-    public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+-        mSurfaceTexture = surface;
++    public void surfaceCreated(SurfaceHolder holder) {
++        Log.v(TAG, "Preview surface created.");
++        mSurfaceHolder = holder;
+         mController.onPreviewUIReady();
+     }
+ 
+     @Override
+-    public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+-        mSurfaceTexture = null;
+-        mController.onPreviewUIDestroyed();
+-        Log.d(TAG, "surfaceTexture is destroyed");
+-        return true;
+-    }
+-
+-    @Override
+-    public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+-    }
+-
+-    @Override
+-    public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+-        // Make sure preview cover is hidden if preview data is available.
++    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
++        Log.v(TAG, "Surface changed. width=" + width + ". height=" + height);
++        // Make sure preview cover is hidden once the surface has valid geometry.
+         if (mPreviewCover.getVisibility() != View.GONE) {
+             mPreviewCover.setVisibility(View.GONE);
+         }
+     }
+ 
+-    // SurfaceHolder callbacks
+-    @Override
+-    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+-        Log.v(TAG, "Surface changed. width=" + width + ". height=" + height);
+-    }
+-
+-    @Override
+-    public void surfaceCreated(SurfaceHolder holder) {
+-        Log.v(TAG, "Surface created");
+-    }
+-
+     @Override
+     public void surfaceDestroyed(SurfaceHolder holder) {
+-        Log.v(TAG, "Surface destroyed");
+-        mController.stopPreview();
++        Log.v(TAG, "Preview surface destroyed");
++        mSurfaceHolder = null;
++        mController.onPreviewUIDestroyed();
+     }
+ 
+      @Override

@@ -1,0 +1,63 @@
+diff --git a/packages/Keyguard/res/layout-land/keyguard_widget_pager.xml b/packages/Keyguard/res/layout-land/keyguard_widget_pager.xml
+index da31065f25..1535eec5d5 100644
+--- a/packages/Keyguard/res/layout-land/keyguard_widget_pager.xml
++++ b/packages/Keyguard/res/layout-land/keyguard_widget_pager.xml
+@@ -23,7 +23,7 @@
+     xmlns:android="http://schemas.android.com/apk/res/android"
+     android:paddingLeft="25dp"
+     android:paddingRight="25dp"
+-    android:paddingTop="25dp"
++    android:paddingTop="@dimen/kg_widget_pager_status_gap"
+     android:paddingBottom="25dp"
+     android:clipToPadding="false"
+     androidprv:pageSpacing="10dp">
+diff --git a/packages/Keyguard/res/layout-port/keyguard_widget_pager.xml b/packages/Keyguard/res/layout-port/keyguard_widget_pager.xml
+index d0a07ca0a6..9285466825 100644
+--- a/packages/Keyguard/res/layout-port/keyguard_widget_pager.xml
++++ b/packages/Keyguard/res/layout-port/keyguard_widget_pager.xml
+@@ -24,7 +24,7 @@
+     android:id="@+id/app_widget_container"
+     android:paddingLeft="25dp"
+     android:paddingRight="25dp"
+-    android:paddingTop="25dp"
++    android:paddingTop="@dimen/kg_widget_pager_status_gap"
+     android:paddingBottom="@dimen/kg_widget_pager_bottom_padding"
+     android:clipToPadding="false"
+     androidprv:pageSpacing="10dp">
+diff --git a/packages/Keyguard/res/layout/keyguard_selector_view.xml b/packages/Keyguard/res/layout/keyguard_selector_view.xml
+index 6cb5e67fee..246d32f744 100644
+--- a/packages/Keyguard/res/layout/keyguard_selector_view.xml
++++ b/packages/Keyguard/res/layout/keyguard_selector_view.xml
+@@ -25,7 +25,7 @@
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
+     androidprv:layout_maxWidth="420dp"
+-    androidprv:layout_maxHeight="@dimen/keyguard_security_height"
++    androidprv:layout_maxHeight="@dimen/keyguard_selector_height"
+     android:clipChildren="false"
+     android:clipToPadding="false"
+     android:orientation="vertical"
+diff --git a/packages/Keyguard/res/values/dimens.xml b/packages/Keyguard/res/values/dimens.xml
+index fa44289777..efad83fd4e 100644
+--- a/packages/Keyguard/res/values/dimens.xml
++++ b/packages/Keyguard/res/values/dimens.xml
+@@ -108,6 +108,9 @@
+     <!-- Top padding for the widget pager -->
+     <dimen name="kg_widget_pager_top_padding">0dp</dimen>
+ 
++    <!-- Space between the status bar and the lockscreen widgets -->
++    <dimen name="kg_widget_pager_status_gap">25dp</dimen>
++
+     <!-- Bottom padding for the widget pager -->
+     <dimen name="kg_widget_pager_bottom_padding">64dp</dimen>
+ 
+@@ -124,6 +127,9 @@
+     <!-- Height of the sliding KeyguardSecurityContainer (includes 2x keyguard_security_view_margin) -->
+     <dimen name="keyguard_security_height">400dp</dimen>
+ 
++    <!-- Height of the slide-to-unlock view; short screens can lower it to give widgets room -->
++    <dimen name="keyguard_selector_height">@dimen/keyguard_security_height</dimen>
++
+     <!-- Height of the sliding KeyguardSecurityContainer with hidden widget (includes 2x keyguard_security_view_margin) -->
+     <dimen name="keyguard_security_no_widget_height">400dp</dimen>
+ 

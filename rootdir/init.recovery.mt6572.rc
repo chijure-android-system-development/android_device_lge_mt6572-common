@@ -1,0 +1,3 @@
+on early-init
+    # Disable SELinux enforcement in recovery
+    setenforce 0

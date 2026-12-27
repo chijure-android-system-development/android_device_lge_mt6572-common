@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- No sysfs flashlight node on this MT6572 LG board family: drive the LED through the camera HAL (torch mode). -->
+    <bool name="useCameraInterface">true</bool>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bluedroid + MTK libbluetooth_mtk read the BT config from /data/nvram -->
+<permissions>
+    <permission name="android.permission.BLUETOOTH_STACK" >
+        <group gid="nvram" />
+    </permission>
+</permissions>

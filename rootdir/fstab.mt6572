@@ -1,0 +1,13 @@
+# Android fstab file.
+#<src>                      <mnt_point>  <type>  <mnt_flags and options>                              <fs_mgr_flags>
+
+/dev/bootimg                /boot        emmc    defaults                                             defaults
+/dev/recovery               /recovery    emmc    defaults                                             defaults
+/dev/block/mmcblk0p8        /system      ext4    ro,noatime                                           wait
+/dev/block/mmcblk0p9        /cache       ext4    noatime,nosuid,nodev,noauto_da_alloc,discard         wait,check
+/dev/block/mmcblk0p10       /data        ext4    noatime,nosuid,nodev,noauto_da_alloc,discard         wait,check,encryptable=footer
+# Modem NVRAM (RF calibration, IMEI). Never format.
+/dev/block/mmcblk0p2        /protect_f   ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc   wait,check
+/dev/block/mmcblk0p3        /protect_s   ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc   wait,check
+
+/devices/platform/mtk-msdc.1/mmc_host   auto    vfat    defaults                                     voldmanaged=sdcard1:auto,noemulatedsd
